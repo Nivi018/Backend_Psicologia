@@ -1,27 +1,51 @@
 {
-  "name": "backend-4c",
+  "name": "backend-psicologia",
   "version": "1.0.0",
-  "description": "backend-4c",
-  "main": "index.js",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "nodemon server.js"
+    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node --env-file-if-exists=.env node_modules/drizzle-kit/bin.cjs migrate",
+    "admin:create": "tsx --env-file-if-exists=.env src/modules/identity/cli.ts"
   },
   "author": "manuel",
   "license": "ISC",
+  "scarfSettings": {
+    "enabled": false
+  },
   "dependencies": {
-    "bcryptjs": "^2.4.3",
-    "bluebird": "^3.7.2",
-    "cors": "^2.8.5",
-    "express": "^4.19.2",
-    "http": "^0.0.1-security",
-    "jsonwebtoken": "^9.0.2",
-    "morgan": "^1.10.0",
-    "pg-promise": "^11.6.0"
+    "@hono/node-server": "^2.1.11",
+    "@hono/zod-openapi": "^1.6.3",
+    "better-auth": "^1.7.29",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23",
+    "pg": "^8.23.1",
+    "swagger-ui-dist": "^5.36.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@flydotio/dockerfile": "^0.7.10",
-    "nodemo": "^1.0.0",
-    "nodemon": "^3.1.7"
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^10.16.0",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.12"
+    }
   }
 }
