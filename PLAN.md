@@ -25,7 +25,7 @@ Organizar la API como un monolito modular: **identidad y cuentas**, **pacientes 
 | Paciente | Su perfil y sus citas. Sin acceso directo a notas clínicas desde la API. |
 | Profesional clínico | Su agenda y los expedientes de pacientes con asignación vigente. |
 | Administrador técnico | Gestiona cuentas, altas de personal y asignaciones. Su rol no concede acceso al contenido clínico. |
-| Sin sesión | Registro de paciente, inicio de sesión, recuperación y las comprobaciones públicas que se definan. |
+| Sin sesión | Canje de una invitación de paciente, inicio de sesión, recuperación y las comprobaciones públicas que se definan. |
 
 La autenticación identifica a la persona. El permiso sobre cada expediente se comprueba por separado, contra la asignación clínica vigente, en cada operación.
 
@@ -65,10 +65,10 @@ La autenticación identifica a la persona. El permiso sobre cada expediente se c
 
 **Objetivo:** cubrir registro, login y gestión de cuentas antes de habilitar rutas con datos sensibles.
 
-- Implementar registro de pacientes, inicio y cierre de sesión, perfil, cambio y recuperación de contraseña y revocación de sesiones. Probar la recuperación con un canal local, sin conectar un servicio de correo externo.
-- Restringir alta y gestión del personal. Preparar el alta inicial del administrador mediante un comando local explícito, sin cuenta ni contraseña predeterminadas.
+- Implementar registro de pacientes por invitación administrativa vinculada a correo y número de control, con un solo uso y caducidad; inicio y cierre de sesión, perfil, cambio y recuperación de contraseña y revocación de sesiones. Probar la recuperación con un canal local, sin conectar un servicio de correo externo.
+- Restringir alta y gestión del personal. El profesional activa su cuenta con una invitación de un solo uso y elige su contraseña; la API administrativa no entrega el token de esa invitación. Preparar el alta inicial del administrador mediante un comando local explícito, sin cuenta ni contraseña predeterminadas.
 - Configurar cookies `HttpOnly` y `Secure` bajo HTTPS, protección CSRF para operaciones autenticadas por cookie, orígenes permitidos explícitos y límites de intentos. Evitar respuestas que revelen si un correo está registrado.
-- Implementar asignación y revocación de pacientes a profesionales. Auditar quién hizo cada cambio y comprobar permisos vigentes del lado del servidor.
+- Implementar asignación y revocación de pacientes a profesionales. Al revocar, cancelar las citas solicitadas o confirmadas de ese par que todavía no hayan terminado, conservando su historial. Auditar quién hizo cada cambio y comprobar permisos vigentes del lado del servidor.
 
 **Criterio de salida:** el registro público no concede roles de personal, un paciente no puede leer el perfil de otro, una sesión revocada deja de funcionar y un profesional pierde acceso al terminar la asignación. Perfiles y listados no incluyen hashes ni datos de sesión.
 
@@ -76,7 +76,7 @@ La autenticación identifica a la persona. El permiso sobre cada expediente se c
 
 **Objetivo:** cubrir el ciclo completo de una cita evitando dobles reservas y accesos a agendas ajenas.
 
-- Implementar solicitud, listado, confirmación, reprogramación y cancelación. El paciente consulta sus citas; el profesional consulta y gestiona las que le corresponden.
+- Implementar solicitud, listado, confirmación, reprogramación y cancelación. El paciente solicita citas con profesionales asignados y consulta sus citas; el profesional confirma, reprograma y cancela las que le corresponden.
 - Definir estados y transiciones permitidas, paginar listados y representar fechas con zona horaria. Validar que el fin sea posterior al inicio.
 - Aplicar en PostgreSQL la regla que impide solapamientos de citas activas para un mismo profesional o paciente. Reprogramar en una transacción para conservar la cita original si el nuevo horario no está disponible.
 
