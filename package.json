@@ -16,7 +16,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file-if-exists=.env node_modules/drizzle-kit/bin.cjs migrate",
     "admin:create": "tsx --env-file-if-exists=.env src/modules/identity/cli.ts",
-    "seed:patient": "tsx --env-file-if-exists=.env src/modules/identity/seed-patient.ts"
+    "seed:demo": "tsx --env-file-if-exists=.env src/modules/identity/seed-demo-cli.ts",
+    "seed:patient": "npm run seed:demo"
   },
   "author": "manuel",
   "license": "ISC",

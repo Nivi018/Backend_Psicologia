@@ -68,9 +68,24 @@ Al actualizar una instalación existente a la migración `0003`, detén la API a
 
 Las dos bandejas locales deben ser rutas absolutas a directorios existentes, privados y fuera del repositorio. La API entrega allí los enlaces o tokens de prueba, sin enviar correo externo. El alta de personal desde la API necesita que su bandeja esté configurada.
 
-### Estudiante de demostración
+### Escenario completo de demostración
 
-Define `DEMO_PATIENT_PASSWORD` en el entorno del proceso y ejecuta `npm run seed:patient`. El comando solo funciona en `development` contra la base local `psicologia_dev` en `127.0.0.1`. Crea `estudiante.demo@psicologia.test` con número de control `DEMO-ESTUDIANTE`. Si ya existe, conserva su contraseña y no duplica la cuenta. Para solicitar citas, asígnale un profesional desde el panel de administración.
+Ejecuta `npm run seed:demo` después de aplicar las migraciones. El comando **rechaza cualquier destino que no sea `NODE_ENV=development` y PostgreSQL `127.0.0.1/psicologia_dev`**. No lo uses contra datos institucionales o de producción. `npm run seed:patient` se conserva como alias por compatibilidad y ejecuta el mismo escenario.
+
+El seed es transaccional e idempotente: recrea únicamente las cuentas `seed.*@psicologia.test`, sus relaciones y los registros identificados como propiedad de ese escenario. Mantiene intactas las cuentas demo preexistentes y los demás datos. Si activas una de las dos invitaciones seed, la próxima ejecución vuelve a dejarla pendiente.
+
+La salida del comando muestra cada correo con su contraseña individual, además de los códigos de invitación pendientes. Las contraseñas son únicas por cuenta, estables entre ejecuciones y están definidas en el seed; no se guardan en archivos `.txt`.
+
+| Rol | Usuario | Contraseña local |
+| --- | --- | --- |
+| Administración | `seed.admin@psicologia.test` | `SeedAdmin-2026!Local` |
+| Profesional | `seed.profesional.ana@psicologia.test` | `SeedAna-Clinica-2026!` |
+| Profesional | `seed.profesional.luis@psicologia.test` | `SeedLuis-Clinica-2026!` |
+| Estudiante | `seed.estudiante.ana@psicologia.test` | `SeedAna-Estudiante-2026!` |
+| Estudiante | `seed.estudiante.bruno@psicologia.test` | `SeedBruno-Estudiante-2026!` |
+| Estudiante | `seed.estudiante.sin-asignacion@psicologia.test` | `SeedSofia-SinAsignacion-2026!` |
+
+El escenario incluye asignaciones vigentes y revocadas, los tres estados de cita, dos profesionales para un paciente, un paciente sin asignación, expedientes con historial/archivo y auditoría, además de invitaciones pendientes para activar un paciente y un profesional. Los códigos de invitación se muestran al ejecutar el seed.
 
 ## Probar desde Swagger UI
 
