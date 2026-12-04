@@ -70,7 +70,7 @@ Las dos bandejas locales deben ser rutas absolutas a directorios existentes, pri
 
 ### Escenario completo de demostración
 
-Ejecuta `npm run seed:demo` después de aplicar las migraciones. El comando **rechaza cualquier destino que no sea `NODE_ENV=development` y PostgreSQL `127.0.0.1/psicologia_dev`**. No lo uses contra datos institucionales o de producción. `npm run seed:patient` se conserva como alias por compatibilidad y ejecuta el mismo escenario.
+Ejecuta `npm run seed:demo` después de aplicar las migraciones. El comando usa `DATABASE_MIGRATION_URL` para restaurar el escenario y exige que `DATABASE_URL` y `DATABASE_MIGRATION_URL` apunten a la misma base `127.0.0.1/psicologia_dev`, con `NODE_ENV=development`. **Rechaza otras bases y otros hosts.** No lo uses contra datos institucionales o de producción. `npm run seed:patient` se conserva como alias por compatibilidad y ejecuta el mismo escenario.
 
 El seed es transaccional e idempotente: recrea únicamente las cuentas `seed.*@psicologia.test`, sus relaciones y los registros identificados como propiedad de ese escenario. Mantiene intactas las cuentas demo preexistentes y los demás datos. Si activas una de las dos invitaciones seed, la próxima ejecución vuelve a dejarla pendiente.
 

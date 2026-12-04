@@ -15,15 +15,25 @@ const fixtureUserIds = fixtureUsers.map(({ id }) => id);
 describe("guardas del seed de demostración", () => {
   it("solo autoriza development en la base local reservada", () => {
     expect(getDemoSeedDatabaseUrl(
-      "development", "postgresql://demo:demo@127.0.0.1:5432/psicologia_dev",
-    )).toBe("postgresql://demo:demo@127.0.0.1:5432/psicologia_dev");
-    for (const [mode, url] of [
-      ["production", "postgresql://demo:demo@127.0.0.1:5432/psicologia_dev"],
-      ["development", "postgresql://demo:demo@example.test:5432/psicologia_dev"],
-      ["development", "postgresql://demo:demo@127.0.0.1:5432/psicologia_other"],
-      ["development", "postgresql://demo:demo@127.0.0.1:5432/psicologia_dev?sslmode=require"],
+      "development",
+      "postgresql://app:app@127.0.0.1:5432/psicologia_dev",
+      "postgresql://migrator:migrator@127.0.0.1:5432/psicologia_dev",
+    )).toBe("postgresql://migrator:migrator@127.0.0.1:5432/psicologia_dev");
+    for (const [mode, appUrl, migrationUrl] of [
+      ["production", "postgresql://app:app@127.0.0.1:5432/psicologia_dev",
+        "postgresql://migrator:migrator@127.0.0.1:5432/psicologia_dev"],
+      ["development", "postgresql://app:app@example.test:5432/psicologia_dev",
+        "postgresql://migrator:migrator@127.0.0.1:5432/psicologia_dev"],
+      ["development", "postgresql://app:app@127.0.0.1:5432/psicologia_other",
+        "postgresql://migrator:migrator@127.0.0.1:5432/psicologia_other"],
+      ["development", "postgresql://app:app@127.0.0.1:5432/psicologia_dev",
+        "postgresql://migrator:migrator@example.test:5432/psicologia_dev"],
+      ["development", "postgresql://app:app@127.0.0.1:5432/psicologia_dev",
+        "postgresql://migrator:migrator@127.0.0.1:5433/psicologia_dev"],
+      ["development", "postgresql://app:app@127.0.0.1:5432/psicologia_dev?sslmode=require",
+        "postgresql://migrator:migrator@127.0.0.1:5432/psicologia_dev"],
     ] as const) {
-      expect(() => getDemoSeedDatabaseUrl(mode, url)).toThrow(/solo se permite/);
+      expect(() => getDemoSeedDatabaseUrl(mode, appUrl, migrationUrl)).toThrow(/solo se permite/);
     }
   });
 });
