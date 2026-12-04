@@ -102,7 +102,20 @@ describe('contrato HTTP de la aplicación', () => {
         [`${api}/auth/sign-in/email`]: { post: { security: [] } },
         [`${api}/auth/get-session`]: { get: {} },
         [`${api}/auth/sign-out`]: { post: {} },
-        [`${api}/appointments`]: { get: {} },
+        [`${api}/appointments`]: {
+          get: {
+            parameters: expect.arrayContaining(
+              ['patientId', 'clinicianId', 'rangeStart', 'rangeEnd'].map((name) => expect.objectContaining({ name })),
+            ),
+          },
+          post: {
+            requestBody: {
+              content: {
+                'application/json': { schema: { required: ['clinicianId', 'title', 'startsAt'] } },
+              },
+            },
+          },
+        },
         [`${api}/records`]: { get: {} },
       },
     });

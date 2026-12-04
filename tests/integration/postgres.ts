@@ -4,13 +4,13 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
 import { createDatabase } from '../../src/db/index.js';
 
-const migrationsFolder = fileURLToPath(new URL('../../drizzle/', import.meta.url));
+export const migrationsFolder = fileURLToPath(new URL('../../drizzle/', import.meta.url));
 
 /**
  * The configured database is only used to open a maintenance connection.
  * All application traffic and migrations go to a new database for this run.
  */
-export async function createTestDatabase(value: string | undefined) {
+export async function createTestDatabase(value: string | undefined, initialMigrationsFolder = migrationsFolder) {
   if (!value) {
     throw new Error('Configura TEST_DATABASE_URL para ejecutar las pruebas con PostgreSQL.');
   }
@@ -65,7 +65,7 @@ export async function createTestDatabase(value: string | undefined) {
     if (result.rows[0]?.name !== databaseName) {
       throw new Error('La conexión de la aplicación no apunta a la base temporal.');
     }
-    await migrate(database.db, { migrationsFolder });
+    await migrate(database.db, { migrationsFolder: initialMigrationsFolder });
     return { ...database, url: applicationUrl, close };
   } catch (error) {
     try {

@@ -4,6 +4,7 @@ import { assignments, recordHistory, records } from '../../db/schema.js';
 import { HttpError } from '../../http/errors.js';
 import { auditRecordAccess, type RecordAction } from '../audit/record-events.js';
 import type { Actor } from '../identity/actor.js';
+import { lockPatient } from '../identity/patient-lock.js';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type ClinicalRecord = typeof records.$inferSelect;
@@ -72,25 +73,42 @@ async function hasAssignment(tx: Transaction, clinicianId: string, patientId: st
   return assignment !== undefined;
 }
 
-async function saveHistory(tx: Transaction, actorId: string, record: ClinicalRecord) {
+async function saveHistory(tx: Transaction, actorId: string, record: ClinicalRecord, sourceAssignmentId?: string) {
   await tx.insert(recordHistory).values({
     actorId,
     recordId: record.id,
     version: record.version,
     snapshot: recordJson(record),
+    sourceAssignmentId,
   });
+}
+
+async function insertRecord(tx: Transaction, input: Pick<NewRecord, 'patientId'> & Partial<ClinicalFields>) {
+  const [record] = await tx.insert(records).values(input).returning();
+  if (!record) {
+    throw new Error('Record insert did not return a row');
+  }
+  return record;
+}
+
+// Called with the patient profile already locked, in the assignment transaction.
+export async function openInitialRecord(tx: Transaction, actorId: string, patientId: string, assignmentId: string) {
+  const [existing] = await tx.select({ id: records.id }).from(records)
+    .where(eq(records.patientId, patientId)).limit(1);
+  if (existing) return;
+
+  const record = await insertRecord(tx, { patientId });
+  await saveHistory(tx, actorId, record, assignmentId);
+  await auditRecordAccess(tx, actorId, 'record.initial_open', [record.id], 'allowed', assignmentId);
 }
 
 export function createRecord(db: Database, actor: Actor, input: NewRecord) {
   return withRecordAccess(db, actor, 'record.create', null, async (tx) => {
-    if (!await hasAssignment(tx, actor.id, input.patientId)) {
+    if (!await lockPatient(tx, input.patientId) || !await hasAssignment(tx, actor.id, input.patientId)) {
       return assignmentRequired();
     }
 
-    const [record] = await tx.insert(records).values(input).returning();
-    if (!record) {
-      throw new Error('Record insert did not return a row');
-    }
+    const record = await insertRecord(tx, input);
     await saveHistory(tx, actor.id, record);
     return { value: record, resourceIds: [record.id] };
   });

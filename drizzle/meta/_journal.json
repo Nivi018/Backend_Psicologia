@@ -22,6 +22,13 @@
       "when": 1796317848924,
       "tag": "0002_staff_invitations",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796407615593,
+      "tag": "0003_appointment_sessions_initial_records",
+      "breakpoints": true
     }
   ]
 }
