@@ -12,6 +12,8 @@ API REST para gestionar cuentas de pacientes y personal, asignaciones clínicas,
 
 PostgreSQL evita reservas solapadas para el mismo profesional o paciente. Los expedientes tienen historial de cambios y auditoría de acceso. Revocar una asignación retira el acceso clínico y cancela las citas solicitadas o confirmadas de ese par que aún no hayan terminado.
 
+La primera asignación de un paciente sin expedientes abre un expediente inicial. Los expedientes existentes, incluso archivados, cuentan; el profesional todavía puede crear expedientes adicionales. La respuesta administrativa solo contiene la asignación.
+
 ## Requisitos
 
 - Node.js 24 LTS y npm.
@@ -48,6 +50,8 @@ PostgreSQL evita reservas solapadas para el mismo profesional o paciente. Los ex
 5. Define `ADMIN_EMAIL`, `ADMIN_GIVEN_NAME`, `ADMIN_FAMILY_NAME` y `ADMIN_PASSWORD` en el entorno del proceso. Ejecuta `npm run admin:create` y retira esas variables. La contraseña debe tener al menos 12 caracteres; no la guardes en el repositorio ni en el historial de comandos.
 6. Ejecuta `npm run dev`. Para arrancar el código compilado, usa `npm run build` y `npm start`.
 
+Al actualizar una instalación existente a la migración `0003`, detén la API antes de migrar. Se conserva la numeración de las citas existentes y se abre un expediente inicial para cada paciente con asignación vigente y sin expedientes. La auditoría de la migración identifica la asignación de origen y no atribuye la apertura al administrador que la creó.
+
 ### Configuración
 
 | Variable | Uso |
@@ -64,6 +68,10 @@ PostgreSQL evita reservas solapadas para el mismo profesional o paciente. Los ex
 
 Las dos bandejas locales deben ser rutas absolutas a directorios existentes, privados y fuera del repositorio. La API entrega allí los enlaces o tokens de prueba, sin enviar correo externo. El alta de personal desde la API necesita que su bandeja esté configurada.
 
+### Estudiante de demostración
+
+Define `DEMO_PATIENT_PASSWORD` en el entorno del proceso y ejecuta `npm run seed:patient`. El comando solo funciona en `development` contra la base local `psicologia_dev` en `127.0.0.1`. Crea `estudiante.demo@psicologia.test` con número de control `DEMO-ESTUDIANTE`. Si ya existe, conserva su contraseña y no duplica la cuenta. Para solicitar citas, asígnale un profesional desde el panel de administración.
+
 ## Probar desde Swagger UI
 
 1. Abre [Swagger UI](http://127.0.0.1:3000/api/v1/docs). También puedes consultar el [contrato OpenAPI](http://127.0.0.1:3000/api/v1/openapi.json), la [salud del proceso](http://127.0.0.1:3000/api/v1/health/live) y la [conexión a PostgreSQL](http://127.0.0.1:3000/api/v1/health/ready). Swagger y OpenAPI están disponibles en entornos no productivos.
@@ -78,8 +86,9 @@ Todas las rutas de este recorrido llevan el prefijo `/api/v1`.
 1. Como administrador, usa `POST /admin/patient-invitations` con `email` y `controlNumber`. El paciente usa el token en `POST /patients/register`, en el campo `invitationToken`.
 2. Usa `POST /admin/staff` con el correo del profesional. Su token se entrega en la bandeja privada y se canjea con `POST /staff/register`. El profesional elige su propia contraseña.
 3. Consulta los IDs en los listados administrativos y crea la asignación con `POST /admin/assignments`, indicando `patientId` y `clinicianId`.
-4. Inicia sesión como paciente y solicita una cita con `POST /appointments`. Después inicia sesión como profesional, confirma la cita con `POST /appointments/{id}/confirm` y crea un expediente con `POST /records`.
-5. Vuelve a la sesión de administrador y revoca la asignación con `POST /admin/assignments/{id}/revoke`. Comprueba que la cita todavía no terminada aparece cancelada y que el profesional ya no tiene acceso al expediente.
+4. Inicia sesión como paciente y solicita una cita futura con `POST /appointments`, enviando `clinicianId`, `title` y `startsAt` con zona horaria. La cita dura 60 minutos y su `sessionNumber` es `null` hasta que el profesional la confirma con `POST /appointments/{id}/confirm`. El número asignado no se puede editar.
+5. Como profesional, consulta el expediente inicial con `GET /records?patientId=…`. Para consultar tus propias citas de ese paciente, usa `GET /appointments?patientId=…`. El listado de citas permite también `clinicianId` y límites ISO opcionales `rangeStart` / `rangeEnd`; incluye las citas que solapan el rango.
+6. Vuelve a la sesión de administrador y revoca la asignación con `POST /admin/assignments/{id}/revoke`. Comprueba que la cita todavía no terminada aparece cancelada y que el profesional ya no tiene acceso al expediente.
 
 ## Verificación
 

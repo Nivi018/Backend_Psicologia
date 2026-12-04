@@ -1,7 +1,9 @@
-import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Database } from "../../db/index.js";
 import { appointments, assignments, auditEvents, profiles } from "../../db/schema.js";
 import { HttpError } from "../../http/errors.js";
+import { openInitialRecord } from "../records/records.js";
+import { lockPatient } from "./patient-lock.js";
 
 export async function assignPatient(
   db: Database,
@@ -9,14 +11,15 @@ export async function assignPatient(
   { patientId, clinicianId }: { patientId: string; clinicianId: string },
 ) {
   return db.transaction(async (tx) => {
-    const participants = await tx.select({ id: profiles.id, role: profiles.role })
+    if (!await lockPatient(tx, patientId)) {
+      throw new HttpError(404, "Paciente o profesional no encontrado.");
+    }
+    const [clinician] = await tx.select({ id: profiles.id })
       .from(profiles)
-      .where(inArray(profiles.id, [patientId, clinicianId]))
-      .orderBy(asc(profiles.id))
+      .where(and(eq(profiles.id, clinicianId), eq(profiles.role, "clinician")))
       .for("share");
 
-    if (!participants.some(({ id, role }) => id === patientId && role === "patient") ||
-        !participants.some(({ id, role }) => id === clinicianId && role === "clinician")) {
+    if (!clinician) {
       throw new HttpError(404, "Paciente o profesional no encontrado.");
     }
 
@@ -33,8 +36,9 @@ export async function assignPatient(
       resourceId: assignment.id,
       outcome: "allowed",
     });
+    await openInitialRecord(tx, actorId, patientId, assignment.id);
     return assignment;
-  });
+  }, { isolationLevel: "read committed" });
 }
 
 export async function revokeAssignment(db: Database, actorId: string, id: string) {

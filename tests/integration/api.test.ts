@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDatabase, type Database } from '../../src/db/index.js';
-import { auditEvents, patientInvitations, recordHistory, session } from '../../src/db/schema.js';
+import { assignments, auditEvents, patientInvitations, recordHistory, session } from '../../src/db/schema.js';
 import { createCredentialAccount } from '../../src/modules/identity/accounts.js';
 import { createHttpFixture, credentials, error, json } from './http.js';
 import { createTestDatabase } from './postgres.js';
@@ -22,6 +22,7 @@ type Appointment = Id & {
   patientId: string;
   clinicianId: string;
   status: 'requested' | 'confirmed' | 'cancelled';
+  sessionNumber: number | null;
   startsAt: string;
   endsAt: string;
 };
@@ -31,7 +32,7 @@ const firstSlot = { startsAt: '2035-05-01T09:00:00-06:00', endsAt: '2035-05-01T1
 const secondSlot = { startsAt: '2035-05-01T10:00:00-06:00', endsAt: '2035-05-01T11:00:00-06:00' };
 
 function appointmentRequest(clinicianId: string, slot = firstSlot) {
-  return { ...slot, clinicianId, title: 'Consulta ficticia', sessionNumber: 1 };
+  return { startsAt: slot.startsAt, clinicianId, title: 'Consulta ficticia' };
 }
 
 async function adminFixture(db: Database) {
@@ -227,16 +228,17 @@ describe.skipIf(testDatabaseUrl === undefined)('API HTTP con PostgreSQL (TEST_DA
     }), 403, 'ASSIGNMENT_REQUIRED');
     await error(await request(appointments, {
       method: 'POST', cookie: first.cookie,
-      body: { ...appointmentRequest(staff.id), endsAt: firstSlot.startsAt },
-    }), 422, 'VALIDATION_ERROR');
+      body: { ...appointmentRequest(staff.id), startsAt: '2000-01-01T00:00:00Z' },
+    }), 422, 'APPOINTMENT_START_NOT_FUTURE');
     const requested = await json<Appointment>(await request(appointments, {
-      method: 'POST', cookie: first.cookie, body: appointmentRequest(staff.id),
+      method: 'POST', cookie: first.cookie,
+      body: { ...appointmentRequest(staff.id), endsAt: '2035-05-01T18:00:00-06:00', sessionNumber: 99 },
     }), 201);
     const second = await json<Appointment>(await request(appointments, {
       method: 'POST', cookie: other.cookie, body: appointmentRequest(otherStaff.id),
     }), 201);
     expect(requested).toMatchObject({
-      patientId: first.id, clinicianId: staff.id, status: 'requested',
+      patientId: first.id, clinicianId: staff.id, status: 'requested', sessionNumber: null,
       startsAt: '2035-05-01T15:00:00.000Z', endsAt: '2035-05-01T16:00:00.000Z',
     });
     const path = `${appointments}/${requested.id}`;
@@ -251,14 +253,21 @@ describe.skipIf(testDatabaseUrl === undefined)('API HTTP con PostgreSQL (TEST_DA
     await error(await request(`${path}/confirm`, { method: 'POST', cookie: otherStaff.cookie }), 404);
     await error(await request(appointments, { cookie: adminSession.cookie }), 403);
 
-    const corrections = { title: 'Sesión de orientación', sessionNumber: 2 };
+    const corrections = { title: 'Sesión de orientación' };
     await error(await request(path, { method: 'PATCH', cookie: first.cookie, body: corrections }), 403);
+    await error(await request(path, {
+      method: 'PATCH', cookie: staff.cookie, body: { ...corrections, sessionNumber: 2 },
+    }), 409, 'SESSION_NUMBER_IMMUTABLE');
     expect(await json(await request(path, {
       method: 'PATCH', cookie: staff.cookie, body: corrections,
     }), 200)).toMatchObject({ ...corrections, status: 'requested' });
 
     const confirm = { method: 'POST', cookie: staff.cookie } as const;
-    expect(await json(await request(`${path}/confirm`, confirm), 200)).toMatchObject({ status: 'confirmed' });
+    expect(await json(await request(`${path}/confirm`, confirm), 200))
+      .toMatchObject({ status: 'confirmed', sessionNumber: 1 });
+    expect(await json(await request(path, {
+      method: 'PATCH', cookie: staff.cookie, body: { ...corrections, sessionNumber: 1 },
+    }), 200)).toMatchObject({ sessionNumber: 1 });
     expect(await json(await request(`${path}/reschedule`, { ...confirm, body: secondSlot }), 200)).toMatchObject({
       status: 'confirmed', startsAt: '2035-05-01T16:00:00.000Z', endsAt: '2035-05-01T17:00:00.000Z',
     });
@@ -280,8 +289,15 @@ describe.skipIf(testDatabaseUrl === undefined)('API HTTP con PostgreSQL (TEST_DA
       }), 201);
     }
     const [futureRequested, futureConfirmed, historical, ongoing] = await Promise.all([
-      requestSlot(firstSlot), requestSlot(secondSlot), requestSlot(historicalSlot), requestSlot(ongoingSlot),
+      requestSlot(firstSlot), requestSlot(secondSlot),
+      requestSlot({ ...firstSlot, startsAt: '2035-05-02T09:00:00Z' }),
+      requestSlot({ ...firstSlot, startsAt: '2035-05-03T09:00:00Z' }),
     ]);
+    for (const [appointment, slot] of [[historical, historicalSlot], [ongoing, ongoingSlot]] as const) {
+      Object.assign(appointment, await json(await request(`${appointments}/${appointment.id}/reschedule`, {
+        ...confirm, body: slot,
+      }), 200));
+    }
     for (const appointment of [futureConfirmed, historical, ongoing]) {
       await json(await request(`${appointments}/${appointment.id}/confirm`, confirm), 200);
     }
@@ -360,6 +376,111 @@ describe.skipIf(testDatabaseUrl === undefined)('API HTTP con PostgreSQL (TEST_DA
     expect(await json(await request(path, { cookie: second.cookie }), 200)).toEqual(booked);
   }, 20_000);
 
+  it('numera confirmaciones concurrentes por paciente y filtra solapes sin ampliar el alcance', async () => {
+    const { request, patient, clinician, assign } = await adminFixture(testDatabase().db);
+    const first = await patient('numeracion-paciente');
+    const staff = await clinician('numeracion-primera');
+    const other = await clinician('numeracion-segunda');
+    await Promise.all([assign(first, staff), assign(first, other)]);
+
+    async function book(clinicianId: string, startsAt: string) {
+      return json<Appointment>(await request(appointments, {
+        method: 'POST', cookie: first.cookie, body: { clinicianId, startsAt, title: 'Consulta' },
+      }), 201);
+    }
+    function confirm(id: string, cookie: string) {
+      return request(`${appointments}/${id}/confirm`, { method: 'POST', cookie });
+    }
+    const a = await book(staff.id, firstSlot.startsAt);
+    const b = await book(other.id, secondSlot.startsAt);
+    const confirmed = await Promise.all([
+      confirm(a.id, staff.cookie), confirm(b.id, other.cookie),
+    ]).then((results) => Promise.all(results.map((result) => json<Appointment>(result, 200))));
+    expect(confirmed.map(({ sessionNumber }) => sessionNumber).sort()).toEqual([1, 2]);
+
+    async function list(cookie: string, filters: Record<string, string>) {
+      const query = new URLSearchParams(filters);
+      const page = await json<Page<Appointment>>(await request(`${appointments}?${query}`, { cookie }), 200);
+      return page.items.map(({ id }) => id);
+    }
+    expect(await list(first.cookie, {
+      rangeStart: '2035-05-01T15:30:00Z', rangeEnd: '2035-05-01T16:00:00Z',
+    })).toEqual([a.id]);
+    expect(await list(first.cookie, { rangeStart: '2035-05-01T16:00:00Z' })).toEqual([b.id]);
+    expect(await list(first.cookie, { rangeEnd: '2035-05-01T16:00:00Z' })).toEqual([a.id]);
+    expect(await list(first.cookie, { clinicianId: other.id })).toEqual([b.id]);
+    expect(await list(staff.cookie, { patientId: first.id })).toEqual([a.id]);
+    expect(await list(staff.cookie, { patientId: first.id, clinicianId: other.id })).toEqual([]);
+    const invalidFilters: Record<string, string>[] = [
+      { rangeStart: '2035-05-01' },
+      { rangeStart: '2035-05-01T17:00:00Z', rangeEnd: '2035-05-01T16:00:00Z' },
+    ];
+    for (const filters of invalidFilters) {
+      await error(await request(`${appointments}?${new URLSearchParams(filters)}`, { cookie: first.cookie }), 422);
+    }
+
+    await json(await request(`${appointments}/${a.id}/cancel`, { method: 'POST', cookie: staff.cookie }), 200);
+    const next = await book(staff.id, firstSlot.startsAt);
+    expect(await json(await confirm(next.id, staff.cookie), 200)).toMatchObject({ sessionNumber: 3 });
+    const today = new Date(Date.now() + 30 * 60_000).toISOString();
+    expect(await book(staff.id, today)).toMatchObject({ startsAt: today, sessionNumber: null });
+  }, 20_000);
+
+  it('abre un solo expediente inicial ante asignaciones concurrentes y respeta un manual archivado', async () => {
+    const { db } = testDatabase();
+    const { request, adminSession, adminProfile, patient, clinician, assign } = await adminFixture(db);
+    const first = await patient('apertura-concurrente');
+    const existing = await patient('manual-previo');
+    const staff = await clinician('apertura-primera');
+    const other = await clinician('apertura-segunda');
+    const [firstAssignment, otherAssignment] = await Promise.all([assign(first, staff), assign(first, other)]);
+
+    async function list(patientId: string, cookie: string) {
+      const result = await request(`${records}?patientId=${patientId}&includeArchived=true`, { cookie });
+      return (await json<{ items: ClinicalRecord[] }>(result, 200)).items;
+    }
+    const initial = await list(first.id, staff.cookie);
+    expect(initial).toHaveLength(1);
+    expect(await list(first.id, other.cookie)).toEqual(initial);
+    await error(await request(`${admin}/assignments`, {
+      method: 'POST', cookie: adminSession.cookie, body: { patientId: first.id, clinicianId: staff.id },
+    }), 409, 'ASSIGNMENT_ALREADY_ACTIVE');
+    const events = await db.select().from(auditEvents).where(eq(auditEvents.resourceId, initial[0]!.id));
+    const openings = events.filter(({ action }) => action === 'record.initial_open');
+    expect(openings).toHaveLength(1);
+    expect([firstAssignment.id, otherAssignment.id]).toContain(openings[0]?.sourceAssignmentId);
+
+    // Simula una asignación previa al comportamiento nuevo para abrir un expediente manual.
+    await db.insert(assignments).values({ patientId: existing.id, clinicianId: staff.id, assignedBy: adminProfile.id });
+    const manual = await json<ClinicalRecord>(await request(records, {
+      method: 'POST', cookie: staff.cookie, body: { patientId: existing.id, followUp: 'Nota manual' },
+    }), 201);
+    const archived = await json<ClinicalRecord>(await request(`${records}/${manual.id}/archive`, {
+      method: 'POST', cookie: staff.cookie, body: { version: 1 },
+    }), 200);
+    await assign(existing, other);
+    expect(await list(existing.id, other.cookie)).toEqual([archived]);
+
+    const racing = await patient('paciente-con-manual-concurrente');
+    await db.insert(assignments).values({ patientId: racing.id, clinicianId: staff.id, assignedBy: adminProfile.id });
+    const [racingManual, racingAssignment] = await Promise.all([
+      request(records, {
+        method: 'POST', cookie: staff.cookie, body: { patientId: racing.id, followUp: 'Manual concurrente' },
+      }).then((result) => json<ClinicalRecord>(result, 201)),
+      assign(racing, other),
+    ]);
+    // Either the manual creation wins and prevents the automatic one, or it remains
+    // an independent clinical creation after the automatic opening.
+    const racingResults = await list(racing.id, staff.cookie);
+    expect(racingResults).toContainEqual(racingManual);
+    const automatic = racingResults.filter(({ id }) => id !== racingManual.id);
+    expect(automatic.length).toBeLessThanOrEqual(1);
+    if (automatic[0]) {
+      expect(await db.select().from(recordHistory).where(eq(recordHistory.recordId, automatic[0].id)))
+        .toEqual([expect.objectContaining({ sourceAssignmentId: racingAssignment.id })]);
+    }
+  }, 20_000);
+
   it('controla el acceso clínico por asignación vigente, conserva versiones y audita las operaciones', async () => {
     const { db } = testDatabase();
     const { request, adminSession, adminProfile, patient, clinician, assign } = await adminFixture(db);
@@ -377,6 +498,21 @@ describe.skipIf(testDatabaseUrl === undefined)('API HTTP con PostgreSQL (TEST_DA
     await error(await request(records, {
       method: 'POST', cookie: unassigned.cookie, body: fields,
     }), 403, 'ASSIGNMENT_REQUIRED');
+    const initialPage = await json<{ items: ClinicalRecord[] }>(await request(`${records}?patientId=${first.id}`, {
+      cookie: assigned.cookie,
+    }), 200);
+    expect(initialPage.items).toHaveLength(1);
+    const initial = initialPage.items[0]!;
+    expect(initial).toMatchObject({ patientId: first.id, version: 1, sessionCount: 0, followUp: null, archivedAt: null });
+    const initialEvents = await db.select().from(auditEvents).where(eq(auditEvents.resourceId, initial.id));
+    expect(initialEvents).toContainEqual(expect.objectContaining({
+      actorId: adminProfile.id, sourceAssignmentId: assignment.id, action: 'record.initial_open', outcome: 'allowed',
+    }));
+    expect(await db.select().from(recordHistory).where(eq(recordHistory.recordId, initial.id))).toEqual([
+      expect.objectContaining({ actorId: adminProfile.id, sourceAssignmentId: assignment.id, snapshot: initial }),
+    ]);
+    expect(assignment).not.toHaveProperty('record');
+    expect(assignment).not.toHaveProperty('recordId');
     const created = await json<ClinicalRecord>(await request(records, {
       method: 'POST', cookie: assigned.cookie, body: fields,
     }), 201);
@@ -399,7 +535,7 @@ describe.skipIf(testDatabaseUrl === undefined)('API HTTP con PostgreSQL (TEST_DA
     const filtered = await json<{ items: ClinicalRecord[] }>(await request(`${records}?patientId=${first.id}`, {
       cookie: assigned.cookie,
     }), 200);
-    expect(filtered.items.map(({ id }) => id)).toEqual([created.id]);
+    expect(filtered.items.map(({ id }) => id).sort()).toEqual([initial.id, created.id].sort());
     expect(await json(await request(path, { cookie: assigned.cookie }), 200)).toEqual(created);
 
     const concurrent = await Promise.all(['Cambio ficticio A', 'Cambio ficticio B'].map((followUp) => request(path, {
@@ -421,9 +557,12 @@ describe.skipIf(testDatabaseUrl === undefined)('API HTTP con PostgreSQL (TEST_DA
       method: 'POST', cookie: assigned.cookie, body: { version: 2 },
     }), 200);
     expect(archived).toMatchObject({ id: created.id, version: 3, archivedAt: expect.any(String) });
-    expect(await json(await request(records, { cookie: assigned.cookie }), 200)).toMatchObject({ items: [] });
-    expect(await json(await request(`${records}?includeArchived=true`, { cookie: assigned.cookie }), 200))
-      .toMatchObject({ items: [archived] });
+    expect(await json(await request(records, { cookie: assigned.cookie }), 200)).toMatchObject({ items: [initial] });
+    const all = await json<{ items: ClinicalRecord[] }>(await request(`${records}?includeArchived=true`, {
+      cookie: assigned.cookie,
+    }), 200);
+    expect(all.items).toHaveLength(2);
+    expect(all.items).toEqual(expect.arrayContaining([initial, archived]));
     expect(await json(await request(path, { cookie: assigned.cookie }), 200)).toEqual(archived);
 
     await json(await request(`${admin}/assignments/${assignment.id}/revoke`, {

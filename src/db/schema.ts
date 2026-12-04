@@ -99,12 +99,14 @@ export const profiles = pgTable("profiles", {
   program: text("program"),
   modality: text("modality"),
   semester: integer("semester"),
+  lastAppointmentSessionNumber: integer("last_appointment_session_number").notNull().default(0),
   createdAt: dateTime("created_at").notNull().defaultNow(),
 }, (table) => [
   uniqueIndex("profiles_role_control_number_uidx").on(table.role, table.controlNumber),
   check("profiles_control_number_nonblank", sql`btrim(${table.controlNumber}) <> ''`),
   check("profiles_age_nonnegative", sql`${table.age} >= 0`),
   check("profiles_semester_nonnegative", sql`${table.semester} >= 0`),
+  check("profiles_last_appointment_session_nonnegative", sql`${table.lastAppointmentSessionNumber} >= 0`),
 ]);
 
 export const patientInvitations = pgTable("patient_invitations", {
@@ -165,7 +167,7 @@ export const appointments = pgTable("appointments", {
   patientId: text("patient_id").notNull().references(() => profiles.id),
   clinicianId: text("clinician_id").notNull().references(() => profiles.id),
   title: text("title").notNull(),
-  sessionNumber: integer("session_number").notNull(),
+  sessionNumber: integer("session_number"),
   startsAt: dateTime("starts_at").notNull(),
   endsAt: dateTime("ends_at").notNull(),
   status: appointmentStatus("status").notNull().default("requested"),
@@ -177,6 +179,8 @@ export const appointments = pgTable("appointments", {
   check("appointments_distinct_participants", sql`${table.patientId} <> ${table.clinicianId}`),
   check("appointments_title_nonblank", sql`btrim(${table.title}) <> ''`),
   check("appointments_session_number_positive", sql`${table.sessionNumber} > 0`),
+  check("appointments_confirmed_has_session_number",
+    sql`${table.status} <> 'confirmed' or ${table.sessionNumber} is not null`),
   check("appointments_end_after_start", sql`${table.endsAt} > ${table.startsAt}`),
 ]);
 
@@ -203,23 +207,31 @@ export const recordHistory = pgTable("record_history", {
   recordId: uuid("record_id").notNull().references(() => records.id),
   version: integer("version").notNull(),
   snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull(),
-  actorId: text("actor_id").notNull().references(() => profiles.id),
+  actorId: text("actor_id").references(() => profiles.id),
+  sourceAssignmentId: uuid("source_assignment_id").references(() => assignments.id),
   createdAt: dateTime("created_at").notNull().defaultNow(),
 }, (table) => [
   uniqueIndex("record_history_record_version_uidx").on(table.recordId, table.version),
   check("record_history_version_positive", sql`${table.version} > 0`),
   check("record_history_snapshot_object", sql`jsonb_typeof(${table.snapshot}) = 'object'`),
+  check("record_history_actor_or_backfill", sql`${table.actorId} is not null or
+    (${table.version} = 1 and ${table.sourceAssignmentId} is not null)`),
 ]);
 
 export const auditEvents = pgTable("audit_events", {
   id: uuid("id").primaryKey().defaultRandom(),
-  actorId: text("actor_id").notNull().references(() => profiles.id),
+  actorId: text("actor_id").references(() => profiles.id),
   action: text("action").notNull(),
   resourceType: text("resource_type").notNull(),
   resourceId: text("resource_id"),
   outcome: auditOutcome("outcome").notNull(),
+  sourceAssignmentId: uuid("source_assignment_id").references(() => assignments.id),
   createdAt: dateTime("created_at").notNull().defaultNow(),
 }, (table) => [
   index("audit_events_actor_created_at_idx").on(table.actorId, table.createdAt),
   index("audit_events_resource_created_at_idx").on(table.resourceType, table.resourceId, table.createdAt),
+  check("audit_events_actor_or_backfill", sql`${table.actorId} is not null or
+    (${table.action} = 'record.initial_backfill' and ${table.resourceType} = 'record'
+    and ${table.resourceId} is not null and ${table.outcome} = 'allowed'
+    and ${table.sourceAssignmentId} is not null)`),
 ]);

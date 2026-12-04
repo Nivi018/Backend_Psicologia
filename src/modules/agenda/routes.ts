@@ -23,7 +23,7 @@ const appointmentSchema = z.object({
   patientId: accountIdSchema,
   clinicianId: accountIdSchema,
   title: z.string(),
-  sessionNumber: z.number().int(),
+  sessionNumber: z.number().int().nullable(),
   startsAt: dateTimeSchema,
   endsAt: dateTimeSchema,
   status: statusSchema,
@@ -52,17 +52,26 @@ const detailsSchema = z.strictObject({
 });
 const editSchema = detailsSchema.partial()
   .refine((details) => Object.keys(details).length > 0, 'Incluye un título o número de sesión');
-const requestSchema = slotSchema.extend({
+const requestSchema = z.strictObject({
   clinicianId: accountIdSchema,
-  ...detailsSchema.shape,
-}).refine(endsAfterStart, slotValidation);
+  title: detailsSchema.shape.title,
+  startsAt: slotSchema.shape.startsAt,
+  endsAt: slotDateTimeSchema.optional().openapi({ description: 'Campo legado ignorado; el servidor calcula el fin.' }),
+  sessionNumber: detailsSchema.shape.sessionNumber.optional().openapi({ description: 'Campo legado ignorado; el servidor numera al confirmar.' }),
+});
 
 const querySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
   status: statusSchema.optional(),
   patientId: accountIdSchema.optional().openapi({ description: 'Filtra por paciente dentro de la agenda propia' }),
-}).strict();
+  clinicianId: accountIdSchema.optional().openapi({ description: 'Filtra por profesional dentro de la agenda propia' }),
+  rangeStart: slotDateTimeSchema.optional().openapi({ description: 'Incluye citas cuyo fin sea posterior a este instante' }),
+  rangeEnd: slotDateTimeSchema.optional().openapi({ description: 'Incluye citas cuyo inicio sea anterior a este instante' }),
+}).strict().refine(
+  ({ rangeStart, rangeEnd }) => !rangeStart || !rangeEnd || Date.parse(rangeEnd) > Date.parse(rangeStart),
+  { path: ['rangeEnd'], message: 'El fin del rango debe ser posterior al inicio' },
+);
 
 const listSchema = z.object({
   items: z.array(appointmentSchema),
@@ -125,7 +134,7 @@ const requestRoute = createRoute({
   path: '/appointments',
   tags,
   summary: 'Solicitar una cita con un profesional asignado',
-  description: 'Solo el paciente puede solicitarla. Se crea como requested y reserva el horario desde ese momento.',
+  description: 'Solo el paciente puede solicitarla. El inicio debe ser futuro. Reserva 60 minutos como requested y no recibe número hasta confirmarse.',
   request: { body: { required: true, content: jsonContent(requestSchema) } },
   responses: { 201: appointmentResponse, ...errors, 400: malformedJson, 409: conflict, 415: unsupportedMediaType },
 });
@@ -133,8 +142,8 @@ const editRoute = createRoute({
   method: 'patch',
   path: '/appointments/{id}',
   tags,
-  summary: 'Corregir el título o número de sesión de una cita activa',
-  description: clinicianAction,
+  summary: 'Corregir el título de una cita activa',
+  description: `${clinicianAction} El número de sesión es inmutable; se admite reenviar el mismo valor por compatibilidad.`,
   request: { params, body: { required: true, content: jsonContent(editSchema) } },
   responses: { 200: appointmentResponse, ...errors, 400: malformedJson, 404: notFound, 409: conflict, 415: unsupportedMediaType },
 });
@@ -142,7 +151,7 @@ const confirmRoute = createRoute({
   method: 'post',
   path: '/appointments/{id}/confirm',
   tags,
-  summary: 'Confirmar una cita solicitada',
+  summary: 'Confirmar una cita solicitada y asignar su número de sesión',
   description: clinicianAction,
   request: { params },
   responses: { 200: appointmentResponse, ...errors, 404: notFound, 409: conflict },
@@ -185,7 +194,12 @@ export function createAgendaRoutes(db: Database, auth: Auth) {
 
   routes.openapi(listRoute, async (c) => {
     const actor = await requireActor(db, auth, c.req.raw.headers);
-    const page = await listAppointments(db, actor, c.req.valid('query'));
+    const { rangeStart, rangeEnd, ...query } = c.req.valid('query');
+    const page = await listAppointments(db, actor, {
+      ...query,
+      ...(rangeStart ? { rangeStart: new Date(rangeStart) } : {}),
+      ...(rangeEnd ? { rangeEnd: new Date(rangeEnd) } : {}),
+    });
     return c.json({ ...page, items: page.items.map(serializeAppointment) }, 200);
   });
   routes.openapi(getRoute, async (c) => {
@@ -195,8 +209,8 @@ export function createAgendaRoutes(db: Database, auth: Auth) {
   });
   routes.openapi(requestRoute, async (c) => {
     const actor = await requireActor(db, auth, c.req.raw.headers);
-    const input = c.req.valid('json');
-    const appointment = await requestAppointment(db, actor, { ...input, ...parseSlot(input) });
+    const { clinicianId, title, startsAt } = c.req.valid('json');
+    const appointment = await requestAppointment(db, actor, { clinicianId, title, startsAt: new Date(startsAt) });
     return c.json(serializeAppointment(appointment), 201);
   });
   routes.openapi(editRoute, async (c) => {

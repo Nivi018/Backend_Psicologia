@@ -1,20 +1,24 @@
-import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../../db/index.js';
-import { appointments, assignments } from '../../db/schema.js';
+import { appointments, assignments, profiles } from '../../db/schema.js';
 import { HttpError } from '../../http/errors.js';
 import type { Actor } from '../identity/actor.js';
+import { lockPatient } from '../identity/patient-lock.js';
 
 export type Appointment = typeof appointments.$inferSelect;
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type TimeSlot = Pick<Appointment, 'startsAt' | 'endsAt'>;
 type AppointmentDetails = Pick<Appointment, 'title' | 'sessionNumber'>;
-type AppointmentRequest = Pick<Appointment, 'clinicianId'> & AppointmentDetails & TimeSlot;
+type AppointmentRequest = Pick<Appointment, 'clinicianId' | 'title' | 'startsAt'>;
 type ListOptions = {
   limit: number;
   offset: number;
   status?: Appointment['status'];
   patientId?: Appointment['patientId'];
+  clinicianId?: Appointment['clinicianId'];
+  rangeStart?: Date;
+  rangeEnd?: Date;
 };
 type AppointmentAction =
   | { type: 'confirm' }
@@ -81,12 +85,17 @@ async function writeAppointment(db: Database, write: (tx: Transaction) => Promis
   }
 }
 
-export async function listAppointments(db: Database, actor: Actor, { limit, offset, status, patientId }: ListOptions) {
+export async function listAppointments(
+  db: Database, actor: Actor, { limit, offset, status, patientId, clinicianId, rangeStart, rangeEnd }: ListOptions,
+) {
   const rows = await db.select().from(appointments)
     .where(and(
       agendaScope(actor),
       status === undefined ? undefined : eq(appointments.status, status),
       patientId === undefined ? undefined : eq(appointments.patientId, patientId),
+      clinicianId === undefined ? undefined : eq(appointments.clinicianId, clinicianId),
+      rangeStart === undefined ? undefined : gt(appointments.endsAt, rangeStart),
+      rangeEnd === undefined ? undefined : lt(appointments.startsAt, rangeEnd),
     ))
     .orderBy(asc(appointments.startsAt), asc(appointments.id))
     .limit(limit + 1)
@@ -117,8 +126,16 @@ export async function requestAppointment(db: Database, actor: Actor, input: Appo
   return writeAppointment(db, async (tx) => {
     await lockActiveAssignment(tx, actor.id, input.clinicianId);
 
+    if (input.startsAt.getTime() <= Date.now()) {
+      throw new HttpError(422, 'El inicio de la cita debe estar en el futuro', 'APPOINTMENT_START_NOT_FUTURE');
+    }
+    const endsAt = new Date(input.startsAt.getTime() + 60 * 60 * 1000);
+    if (endsAt.getUTCFullYear() > 9999) {
+      throw new HttpError(422, 'El fin de la cita está fuera del rango permitido', 'INVALID_APPOINTMENT_END');
+    }
     const [appointment] = await tx.insert(appointments).values({
       ...input,
+      endsAt,
       patientId: actor.id,
       status: 'requested',
     }).returning();
@@ -127,6 +144,17 @@ export async function requestAppointment(db: Database, actor: Actor, input: Appo
     }
     return appointment;
   });
+}
+
+async function issueSessionNumber(tx: Transaction, patientId: string) {
+  const [patient] = await tx.update(profiles).set({
+    lastAppointmentSessionNumber: sql`${profiles.lastAppointmentSessionNumber} + 1`,
+  }).where(and(eq(profiles.id, patientId), lt(profiles.lastAppointmentSessionNumber, 2_147_483_647)))
+    .returning({ number: profiles.lastAppointmentSessionNumber });
+  if (!patient) {
+    throw new HttpError(409, 'No se puede emitir otro número de sesión para este paciente', 'SESSION_NUMBER_EXHAUSTED');
+  }
+  return patient.number;
 }
 
 export async function manageAppointment(db: Database, actor: Actor, id: string, action: AppointmentAction) {
@@ -141,6 +169,10 @@ export async function manageAppointment(db: Database, actor: Actor, id: string, 
     if (!participants) {
       throw appointmentNotFound();
     }
+    // Keep patient -> assignment -> appointment lock order, including when revocation races.
+    if (action.type === 'confirm' && !await lockPatient(tx, participants.patientId)) {
+      throw appointmentNotFound();
+    }
     await lockActiveAssignment(tx, participants.patientId, actor.id);
 
     const [current] = await tx.select().from(appointments).where(scope).for('update');
@@ -153,9 +185,21 @@ export async function manageAppointment(db: Database, actor: Actor, id: string, 
 
     let changes;
     switch (action.type) {
-      case 'edit': changes = action.details; break;
+      case 'edit': {
+        const { title, sessionNumber } = action.details;
+        if (sessionNumber !== undefined && sessionNumber !== current.sessionNumber) {
+          throw new HttpError(409, 'El número de sesión no se puede editar', 'SESSION_NUMBER_IMMUTABLE');
+        }
+        if (title === undefined) return current;
+        changes = { title };
+        break;
+      }
       case 'reschedule': changes = action.slot; break;
-      case 'confirm': changes = { status: 'confirmed' as const }; break;
+      case 'confirm': {
+        const sessionNumber = current.sessionNumber ?? await issueSessionNumber(tx, current.patientId);
+        changes = { status: 'confirmed' as const, sessionNumber };
+        break;
+      }
       case 'cancel': changes = { status: 'cancelled' as const }; break;
     }
     const [appointment] = await tx.update(appointments)

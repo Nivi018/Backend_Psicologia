@@ -1,7 +1,7 @@
 import type { Database } from '../../db/index.js';
 import { auditEvents } from '../../db/schema.js';
 
-export type RecordAction = 'record.create' | 'record.read' | 'record.list' | 'record.update' | 'record.archive';
+export type RecordAction = 'record.create' | 'record.initial_open' | 'record.read' | 'record.list' | 'record.update' | 'record.archive';
 
 export async function auditRecordAccess(
   db: Pick<Database, 'insert'>,
@@ -9,6 +9,7 @@ export async function auditRecordAccess(
   action: RecordAction,
   resourceIds: readonly (string | null)[],
   outcome: 'allowed' | 'denied',
+  sourceAssignmentId?: string,
 ) {
   await db.insert(auditEvents).values(resourceIds.map((resourceId) => ({
     actorId,
@@ -16,5 +17,6 @@ export async function auditRecordAccess(
     resourceType: 'record',
     resourceId,
     outcome,
+    sourceAssignmentId,
   })));
 }
