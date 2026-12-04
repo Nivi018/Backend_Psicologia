@@ -64,6 +64,10 @@ PostgreSQL evita reservas solapadas para el mismo profesional o paciente. Los ex
 
 Las dos bandejas locales deben ser rutas absolutas a directorios existentes, privados y fuera del repositorio. La API entrega allí los enlaces o tokens de prueba, sin enviar correo externo. El alta de personal desde la API necesita que su bandeja esté configurada.
 
+### Estudiante de demostración
+
+Define `DEMO_PATIENT_PASSWORD` en el entorno del proceso y ejecuta `npm run seed:patient`. El comando solo funciona en `development` contra la base local `psicologia_dev` en `127.0.0.1`. Crea `estudiante.demo@psicologia.test` con número de control `DEMO-ESTUDIANTE`. Si ya existe, conserva su contraseña y no duplica la cuenta. Para solicitar citas, asígnale un profesional desde el panel de administración.
+
 ## Probar desde Swagger UI
 
 1. Abre [Swagger UI](http://127.0.0.1:3000/api/v1/docs). También puedes consultar el [contrato OpenAPI](http://127.0.0.1:3000/api/v1/openapi.json), la [salud del proceso](http://127.0.0.1:3000/api/v1/health/live) y la [conexión a PostgreSQL](http://127.0.0.1:3000/api/v1/health/ready). Swagger y OpenAPI están disponibles en entornos no productivos.
