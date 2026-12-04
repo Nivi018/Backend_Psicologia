@@ -549,18 +549,33 @@ export async function seedDemoData(db: Database, now = new Date()) {
   });
 }
 
-export function getDemoSeedDatabaseUrl(nodeEnv: string | undefined, databaseUrl: string | undefined) {
-  let url: URL | null;
+export function getDemoSeedDatabaseUrl(
+  nodeEnv: string | undefined,
+  databaseUrl: string | undefined,
+  migrationDatabaseUrl: string | undefined = databaseUrl,
+) {
+  let applicationUrl: URL | null;
+  let migrationUrl: URL | null;
   try {
-    url = URL.parse(databaseUrl ?? "");
+    applicationUrl = URL.parse(databaseUrl ?? "");
+    migrationUrl = URL.parse(migrationDatabaseUrl ?? "");
   } catch {
-    url = null;
+    applicationUrl = null;
+    migrationUrl = null;
   }
   if (
-    nodeEnv !== "development" || !url || !["postgres:", "postgresql:"].includes(url.protocol)
-    || url.hostname !== "127.0.0.1" || url.pathname !== "/psicologia_dev" || url.search || url.hash
+    nodeEnv !== "development" || !applicationUrl || !migrationUrl
+    || !["postgres:", "postgresql:"].includes(applicationUrl.protocol)
+    || !["postgres:", "postgresql:"].includes(migrationUrl.protocol)
+    || applicationUrl.hostname !== "127.0.0.1" || migrationUrl.hostname !== "127.0.0.1"
+    || applicationUrl.port !== migrationUrl.port
+    || applicationUrl.pathname !== "/psicologia_dev" || migrationUrl.pathname !== "/psicologia_dev"
+    || applicationUrl.search || applicationUrl.hash || migrationUrl.search || migrationUrl.hash
   ) {
-    throw new Error("El seed demo solo se permite en development con PostgreSQL 127.0.0.1/psicologia_dev.");
+    throw new Error(
+      "El seed demo solo se permite en development cuando DATABASE_URL y DATABASE_MIGRATION_URL "
+      + "apuntan a 127.0.0.1/psicologia_dev.",
+    );
   }
-  return url.href;
+  return migrationUrl.href;
 }

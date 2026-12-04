@@ -6,7 +6,9 @@ import {
 async function main() {
   let databaseUrl: string;
   try {
-    databaseUrl = getDemoSeedDatabaseUrl(process.env.NODE_ENV, process.env.DATABASE_URL);
+    databaseUrl = getDemoSeedDatabaseUrl(
+      process.env.NODE_ENV, process.env.DATABASE_URL, process.env.DATABASE_MIGRATION_URL,
+    );
   } catch (error) {
     console.error(error instanceof Error ? error.message : "La base no está autorizada para el seed.");
     process.exitCode = 1;
